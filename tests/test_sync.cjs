@@ -210,3 +210,13 @@ assert.ok(capped.newRoles.every(r=>ctx.module.exports.postingWindow(r,freshNow).
 assert.ok(capped.newRoles.every(r=>!capped.ids.includes(r[15])));
 console.log('Fresh-priority / application-limit tests passed: day 0–5 dominance, displacing older assignments, rolling cap including rejected/withdrawn, available-slot bounds, release estimate and separate watch-only new roles.');
 
+
+// Fresh, plausible Stretch candidates must not be buried by old Review records.
+const freshStretch=Object.assign(candidate('fresh-stretch','RTX'),{23:'Stretch',20:new Date(Date.now()-86400000),9:65});
+const olderReview=Object.assign(candidate('older-review','RTX'),{23:'Hold',5:'Mechanical Engineer I',20:new Date(Date.now()-8*86400000),9:90});
+assert.equal(dailyModel([olderReview,freshStretch],{},{now,queueLimit:12}).queue[0][15],'fresh-stretch');
+for(const title of ['Mechanical Assembler II (1st Shift)','Mechanical Engineer Intern','Mechanical Engineer Co-Op']){
+  const out=Object.assign(candidate('scope'),{5:title,23:'Hold'});
+  assert.equal(dailyModel([out],{},{now}).queue.length,0);
+}
+console.log('Recent audit regressions passed: fresh candidates ahead of older reviews, non-engineering/internship queue exclusions, employer calendar dates.');

@@ -298,7 +298,7 @@ function comparePriority(a,b,now=new Date()){
 
 function ready(row, now=new Date(), appliedIds=new Set()) {
   const related = relatedIds(row);
-  return postingWindow(row,now).eligible && !/manufacturing|production|process|industrial|tooling|factory automation|supplier development|welding|sourcing|procurement|construction|HVAC|technician|field service/i.test(row[5]) && row[0] === 'Not Applied' && row[33] === true && Number(row[9]) >= 55 && row[23] === 'Recommended' && row[26] === 'Verified active' &&
+  return postingWindow(row,now).eligible && !/manufacturing|production|process|industrial|tooling|factory automation|supplier development|welding|sourcing|procurement|construction|HVAC|technician|assembler|\bintern(?:ship)?\b|\bco[ -]?op\b|field service/i.test(row[5]) && row[0] === 'Not Applied' && row[33] === true && Number(row[9]) >= 55 && row[23] === 'Recommended' && row[26] === 'Verified active' &&
     ageHours(row[27], now) <= 72 && ageHours(row[27], now) >= -1  &&
     !/Deprioritized|Location review/.test(row[8]) && !deferred(row, now) &&
     !related.some(id => appliedIds.has(id)) && !/Possible repost|Exact requisition alias/.test(row[30]);
@@ -308,10 +308,11 @@ function queueCandidates(rows, now=new Date(),includeLimited=false) {
   const blocked=blockedOpportunityIds(rows,now);
   const quota=companyQuota(rows,'SpaceX',now);
   return rows.filter(r => (includeLimited||String(r[4]).toLowerCase()!=='spacex'||!quota.blocked)&&postingWindow(r,now).eligible && r[15] && r[0] === 'Not Applied' && r[33] === true &&
-    ['Recommended','Stretch','Hold'].includes(r[23]) && (r[16] === 'Seen in latest search' || r[26] === 'Verified active' && ageHours(r[27],now)<=72) && r[26] !== 'Confirmed closed' && !/manufacturing|production|process|industrial|tooling|factory automation|supplier development|welding|sourcing|procurement|construction|HVAC|technician|field service/i.test(r[5]) && !deferred(r, now) && !/Deprioritized|Location review/.test(r[8]) &&
+    ['Recommended','Stretch','Hold'].includes(r[23]) && (r[16] === 'Seen in latest search' || r[26] === 'Verified active' && ageHours(r[27],now)<=72) && r[26] !== 'Confirmed closed' && !/manufacturing|production|process|industrial|tooling|factory automation|supplier development|welding|sourcing|procurement|construction|HVAC|technician|assembler|\bintern(?:ship)?\b|\bco[ -]?op\b|field service/i.test(r[5]) && !deferred(r, now) && !/Deprioritized|Location review/.test(r[8]) &&
     Number(r[9]) >= 55 && !relatedIds(r).some(id=>blocked.has(id)) && !/Exact requisition alias/.test(r[30])).sort((a,b) => {
       const rank = r => ready(r, now,blocked) ? 0 : r[23] === 'Hold' && (/entry.level|new.grad|early.career|engineer i\b/i.test(r[5]) || /^(0|1)\+/.test(r[10])) ? 1 : r[23] === 'Stretch' ? 2 : 3;
-      return rank(a)-rank(b) || comparePriority(a,b,now);
+      const band = r => {const age=postingWindow(r,now).age;return age===0?0:age!==null&&age<=FRESH_PRIORITY_DAYS?1:2;};
+      return Number(!ready(a,now,blocked))-Number(!ready(b,now,blocked)) || band(a)-band(b) || rank(a)-rank(b) || comparePriority(a,b,now);
     });
 }
 
