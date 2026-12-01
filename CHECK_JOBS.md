@@ -1,5 +1,9 @@
 # Daily job check
 
+**Freshness / employer limits:** qualified roles posted today come first, then days 1–5, then the older eligible backlog (45-day maximum). Priority Queue preserves recommendation categories; new Stretch/Review candidates are not promoted to Apply merely for being fresh. Dashboard **New Roles** shows up to five additional recent candidates, with uncertainty and any limit clearly labeled.
+
+SpaceX uses **10 submissions per rolling 30 calendar days**, counted privately from actual Jobs applied dates. Applied, Interviewing, Offer, Rejected and Withdrawn count; Not Interested and Not Applied do not. At the cap, SpaceX is withheld from actionable views; up to two fresh postings can appear as watch-only in New Roles. The dashboard shows recorded usage, remaining slots and the estimated next available date. Employer portal timing prevails. Record applications made outside this workflow in Jobs so the count stays useful.
+
 1. Open **Daily Dashboard**. The existing GitHub workflow discovers and ranks jobs daily; the existing Google sync updates the views. Do not rerun collection for a normal session.
 2. Spend **30–60 seconds** checking the three Recommended roles, publication dates, concise fit reasons and caveats. Decide whether the work, program and location interest you. Missing start dates are caveats when the full description otherwise supports entry-level fit. Recommended never means guaranteed qualification or active interviewing.
 3. Choose a saved **Mechanical Design**, **Test/R&D**, or **Mechatronics** resume. The system suggests a variant; it does not generate a tailored resume automatically.

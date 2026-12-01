@@ -32,7 +32,7 @@ class EligibilityTest(unittest.TestCase):
         now = datetime(2026, 11, 16, tzinfo=timezone.utc)
         self.assertIsNone(posting_age("", now))
         self.assertIsNone(posting_age("2026-11-17", now))
-        self.assertEqual(recency_points(posting_age("2026-11-15", now)), 10)
+        self.assertEqual(recency_points(posting_age("2026-11-15", now)), 24)
         self.assertEqual(recency_points(posting_age("2026-09-01", now)), 0)
 
     def test_queue_omits_factory_and_temporary_roles(self):

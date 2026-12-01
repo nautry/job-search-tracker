@@ -1,5 +1,13 @@
 # Daily application workflow
 
+## Fresh opportunities and employer limits
+
+Within the same recommendation category, original employer publication dates control a strong freshness tier: today, days 1–5, then days 6–45. Fresh suitable roles can displace older daily assignments; stable ordering remains when the candidate set is unchanged. Same-day postings receive 45 weighted recency points, days 1–5 receive 36, days 6–10 receive 15, days 11–20 receive 6, and older/unknown dates receive zero. Fit and eligibility safeguards remain in force. New Roles on Daily Dashboard shows up to five additional candidates from the last five days, excludes roles already assigned above, and labels Stretch/Review and employer-limit cases.
+
+SpaceX is limited to 10 recorded submissions per rolling 30-day window. Only private Jobs history is used; no application dates, statuses, counts or personal cooldown dates are published in the public GitHub feed. Rejected/withdrawn applications still consume a slot until their actual applied date ages out. Undated submitted applications create uncertainty and pause recommendations until reconciled. At zero slots, SpaceX leaves the actionable daily list and queue; fresh SpaceX posts may remain as clearly labeled watch-only items in New Roles. If only one slot remains, at most one SpaceX role is assigned. Estimated release dates use calendar dates; the employer portal controls exact eligibility and time of day.
+
+This iteration requires bound script **2026-11-30-freshness-limits-v6** for private application-limit enforcement and the New Roles section. Install repository Code.gs in the existing bound project, save, run syncJobs once, and retain the existing trigger. A repository commit alone does not deploy the script.
+
 The existing GitHub Action collects employer jobs once daily. The existing Google Apps Script sync imports the feed, checks selected unapplied roles, and builds **Daily Dashboard** and **Priority Queue**. Jobs remains the only application-history table. No paid AI API, additional credentials, scheduled service or second scheduled writer is used.
 
 ## Your 30–60 minute session

@@ -3,8 +3,9 @@
 const HEADERS = ['Status','Applied date','Follow-up','Notes','Company','Job title','Location','Role fit','Location fit','Priority','Experience','Salary','Flags','Why match','Link','Job ID','Availability','First seen','Last seen','Source','Employer posted','Posting age (days)','Recency points','Recommendation','May 2027 eligibility','Fit reason','Availability state','Active confirmed','Verification detail','Related posting IDs','Duplicate review','Resume variant','Verified at','Queue eligible','Deferred until'];
 const STATUSES = ['Not Applied','Applied','Interviewing','Offer','Rejected','Not Interested','Withdrawn'];
 const QUEUE_HEADERS = ['Assignment','Recommendation','Company','Job / employer link','Location','Priority','Employer posted','Experience / May 2027 eligibility','Availability / duplicate check','Resume','Reason / next check','Record'];
-const SCRIPT_VERSION = '2026-11-25-recency-dedup-v5';
+const SCRIPT_VERSION = '2026-11-30-freshness-limits-v6';
 const MAX_POSTING_AGE_DAYS = 45;
+const FRESH_PRIORITY_DAYS = 5;
 const DECISIONS = ['Recommended','Stretch','Hold','Closed','Duplicate','Ineligible'];
 const SOURCE_HEADERS = ['Company','Status','Collected','Matched','Checked at','Scope','Error','Careers URL','Context'];
 
@@ -150,8 +151,9 @@ function syncJobs() {
     cfg.getRange('B23').setValue('Three Recommended daily; capacity five. Priority Queue: up to 24 Apply / Stretch / Needs Review, two per employer.');
     cfg.getRange('B24').setValue('Apply = Recommended; Needs Review = Hold / verification needed. Missing May 2027 timing is a caveat, not confirmed eligibility.');
     cfg.getRange('B25').setValue('Bound script '+SCRIPT_VERSION+'; successful sync '+new Date().toISOString());
+    cfg.getRange('B26').setValue('Today +45 recency points; days 1–5 +36; 6–10 +15; 11–20 +6; older +0. Fresh eligible roles take priority within recommendation category.');
     cfg.getRange('B27').setValue('Daily / Priority Queue: original employer publication within '+MAX_POSTING_AGE_DAYS+' calendar days; unknown dates withheld. Older Jobs and follow-ups retained.');
-    cfg.getRange('B28').setValue('Recency / duplicate policy active; existing syncJobs trigger retained.');
+    cfg.getRange('B28').setValue('Fresh priority, private employer limits and New Roles active; existing syncJobs trigger retained.');
   } catch(e) {
     SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Settings').getRange('B5').setValue('Sync failed: '+e.message);
     throw e;
@@ -228,7 +230,8 @@ function verifyHint(hint){
 function verifyUnapplied(ss,rows,hints,budget=8,now=new Date()){
   const byId=new Map(hints.map(h=>[h.id,h]));const sh=ss.getSheetByName('Jobs');
   const blocked=blockedOpportunityIds(rows,now);
-  const candidates=rows.map((r,i)=>({r,i,h:byId.get(String(r[15]))})).filter(o=>o.h&&o.h.qualification_category==='Recommended'&&postingWindow(o.r,now).eligible&&o.r[0]==='Not Applied'&&!deferred(o.r,now)&&(!o.r[29]||/^Canonical requisition;/.test(o.r[30]))&&!relatedIds(o.r).some(id=>blocked.has(id))&&o.r[23]!=='Ineligible'&&o.r[23]!=='Closed'&&(o.r[26]!=='Verified active'||ageHours(o.r[27],now)>24))
+  const quota=companyQuota(rows,'SpaceX',now);
+  const candidates=rows.map((r,i)=>({r,i,h:byId.get(String(r[15]))})).filter(o=>(String(o.r[4]).toLowerCase()!=='spacex'||!quota.blocked)&&o.h&&o.h.qualification_category==='Recommended'&&postingWindow(o.r,now).eligible&&o.r[0]==='Not Applied'&&!deferred(o.r,now)&&(!o.r[29]||/^Canonical requisition;/.test(o.r[30]))&&!relatedIds(o.r).some(id=>blocked.has(id))&&o.r[23]!=='Ineligible'&&o.r[23]!=='Closed'&&(o.r[26]!=='Verified active'||ageHours(o.r[27],now)>24))
     .sort((a,b)=>b.r[9]-a.r[9]).slice(0,budget);
   for(const {r,i,h} of candidates){const checked=verifyHint(h);r[26]=checked.state;r[28]=checked.reason;r[32]=now;
     if(checked.state==='Verified active'){r[27]=now;r[23]='Recommended';}else r[23]=checked.state==='Confirmed closed'?'Closed':'Hold';
@@ -274,6 +277,22 @@ function queueLabel(row,now=new Date(),blocked=new Set()){
   return ready(row,now,blocked)?'Apply':row[23]==='Stretch'?'Stretch':'Needs Review';
 }
 
+function calendarShift(day,n){return new Date(Date.parse(day+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);}
+function companyQuota(rows,company,now=new Date()){
+  const limit=company.toLowerCase()==='spacex'?10:Infinity,windowDays=30,day=localDay(now),start=calendarShift(day,1-windowDays);
+  const submitted=rows.filter(r=>String(r[4]).toLowerCase()===company.toLowerCase()&&['Applied','Interviewing','Offer','Rejected','Withdrawn'].includes(r[0]));
+  const unknown=submitted.filter(r=>!calendarDate(r[1])||calendarDate(r[1])>day).length;
+  const dated=[...new Map(submitted.filter(r=>calendarDate(r[1])>=start&&calendarDate(r[1])<=day).map(r=>[String(r[15]),calendarDate(r[1])])).values()].sort();
+  let nextAvailable='';
+  if(Number.isFinite(limit)&&dated.length>=limit&&!unknown){for(const date of dated){const release=calendarShift(date,windowDays);if(dated.filter(d=>d>=calendarShift(release,1-windowDays)).length<limit){nextAvailable=release;break;}}}
+  return {company,limit,windowDays,count:dated.length,unknown,remaining:unknown&&Number.isFinite(limit)?0:Math.max(0,limit-dated.length),blocked:Number.isFinite(limit)&&(dated.length>=limit||unknown>0),nextAvailable};
+}
+function comparePriority(a,b,now=new Date()){
+  const ageA=postingWindow(a,now).age,ageB=postingWindow(b,now).age;
+  const band=age=>age===0?0:age!==null&&age<=FRESH_PRIORITY_DAYS?1:2;
+  return band(ageA)-band(ageB)||(band(ageA)<2?ageA-ageB:0)||b[9]-a[9]||String(a[15]).localeCompare(String(b[15]));
+}
+
 function ready(row, now=new Date(), appliedIds=new Set()) {
   const related = relatedIds(row);
   return postingWindow(row,now).eligible && !/manufacturing|production|process|industrial|tooling|factory automation|supplier development|welding|sourcing|procurement|construction|HVAC|technician|field service/i.test(row[5]) && row[0] === 'Not Applied' && row[33] === true && Number(row[9]) >= 55 && row[23] === 'Recommended' && row[26] === 'Verified active' &&
@@ -282,29 +301,32 @@ function ready(row, now=new Date(), appliedIds=new Set()) {
     !related.some(id => appliedIds.has(id)) && !/Possible repost|Exact requisition alias/.test(row[30]);
 }
 
-function queueCandidates(rows, now=new Date()) {
+function queueCandidates(rows, now=new Date(),includeLimited=false) {
   const blocked=blockedOpportunityIds(rows,now);
-  return rows.filter(r => postingWindow(r,now).eligible && r[15] && r[0] === 'Not Applied' && r[33] === true &&
+  const quota=companyQuota(rows,'SpaceX',now);
+  return rows.filter(r => (includeLimited||String(r[4]).toLowerCase()!=='spacex'||!quota.blocked)&&postingWindow(r,now).eligible && r[15] && r[0] === 'Not Applied' && r[33] === true &&
     ['Recommended','Stretch','Hold'].includes(r[23]) && (r[16] === 'Seen in latest search' || r[26] === 'Verified active' && ageHours(r[27],now)<=72) && r[26] !== 'Confirmed closed' && !/manufacturing|production|process|industrial|tooling|factory automation|supplier development|welding|sourcing|procurement|construction|HVAC|technician|field service/i.test(r[5]) && !deferred(r, now) && !/Deprioritized|Location review/.test(r[8]) &&
     Number(r[9]) >= 55 && !relatedIds(r).some(id=>blocked.has(id)) && !/Exact requisition alias/.test(r[30])).sort((a,b) => {
       const rank = r => ready(r, now,blocked) ? 0 : r[23] === 'Hold' && (/entry.level|new.grad|early.career|engineer i\b/i.test(r[5]) || /^(0|1)\+/.test(r[10])) ? 1 : r[23] === 'Stretch' ? 2 : 3;
-      return rank(a)-rank(b) || b[9]-a[9] || String(a[15]).localeCompare(String(b[15]));
+      return rank(a)-rank(b) || comparePriority(a,b,now);
     });
 }
 
 function shortlist(rows, limit=5, perCompany=2, defenseIds=new Set(), defenseTarget=.725, now=new Date()) {
   const applied = blockedOpportunityIds(rows,now);
-  const candidates = rows.filter(r => ready(r, now, applied)).sort((a,b) => b[9]-a[9] || String(a[15]).localeCompare(String(b[15])));
+  const quota=companyQuota(rows,'SpaceX',now);
+  const candidates = rows.filter(r => ready(r, now, applied)&&(String(r[4]).toLowerCase()!=='spacex'||!quota.blocked)).sort((a,b)=>comparePriority(a,b,now));
   const selected=[], counts=new Map();
   const add=r => {const company=String(r[4]).toLowerCase();const n=counts.get(company)||0;
-    if(selected.length>=Math.min(5,limit)||selected.includes(r)||n>=perCompany)return false;
+    if(selected.length>=Math.min(5,limit)||selected.includes(r)||n>=perCompany||(company==='spacex'&&n>=quota.remaining))return false;
     selected.push(r);counts.set(company,n+1);return true;};
-  const close=candidates.filter(r=>r[9]>=(candidates[0]?.[9]||0)-10);
+  const close=candidates.filter(r=>r[9]>=(candidates[0]?.[9]||0)-10&&postingWindow(r,now).age>FRESH_PRIORITY_DAYS);
+  candidates.filter(r=>postingWindow(r,now).age<=FRESH_PRIORITY_DAYS).forEach(add);
   const slots=Math.round(Math.min(5,limit)*defenseTarget);
   for(const [sector,target] of [[true,slots],[false,Math.min(5,limit)-slots]]) {
     let n=0;for(const r of close)if(n<target&&defenseIds.has(String(r[15]))===sector&&add(r))n++;
   }
-  candidates.forEach(add);return selected.sort((a,b)=>b[9]-a[9]);
+  candidates.forEach(add);return selected.sort((a,b)=>comparePriority(a,b,now));
 }
 
 function dailyModel(rows, previous={}, options={}) {
@@ -312,25 +334,37 @@ function dailyModel(rows, previous={}, options={}) {
   const day=options.day||localDay(now);
   const target=Math.min(5,options.target||3), perCompany=2;
   const applied=blockedOpportunityIds(rows,now);
-  const allReady=rows.filter(r=>ready(r,now,applied));
+  const quota=companyQuota(rows,'SpaceX',now);
+  const allReady=rows.filter(r=>ready(r,now,applied)&&(String(r[4]).toLowerCase()!=='spacex'||!quota.blocked));
   const byId=new Map(allReady.map(r=>[String(r[15]),r]));
   const selected=[], counts=new Map();
-  function add(r){if(!r||selected.length>=target||(counts.get(r[4])||0)>=perCompany||selected.includes(r))return;
+  function add(r){if(!r||selected.length>=target||(counts.get(r[4])||0)>=perCompany||selected.includes(r)||(String(r[4]).toLowerCase()==='spacex'&&(counts.get(r[4])||0)>=quota.remaining))return;
     selected.push(r);counts.set(r[4],(counts.get(r[4])||0)+1);}
+  // Fresh roles can displace older assignments; within each freshness tier retain stability.
+  const recent=allReady.filter(r=>postingWindow(r,now).age<=FRESH_PRIORITY_DAYS);
+  recent.sort((a,b)=>comparePriority(a,b,now)).forEach(add);
   if(previous.day===day)(previous.ids||[]).forEach(id=>add(byId.get(id)));
   // Preserve valid assignments, then refill from the qualified portion of the queue.
   shortlist(rows,5,2,options.defenseIds||new Set(),options.defenseTarget||.725,now).forEach(add);
-  allReady.sort((a,b)=>b[9]-a[9]).forEach(add);
+  allReady.sort((a,b)=>comparePriority(a,b,now)).forEach(add);
+  selected.sort((a,b)=>comparePriority(a,b,now));
   const queue=[...selected], seen=new Set(selected.map(r=>String(r[15])));
   for(const r of queueCandidates(rows,now)){
     if(queue.length>=Math.min(25,options.queueLimit||24))break;
-    if(seen.has(String(r[15]))||relatedIds(r).some(id=>seen.has(id))||queue.some(q=>relatedIds(q).includes(String(r[15])))||(counts.get(r[4])||0)>=perCompany)continue;
+    if(seen.has(String(r[15]))||relatedIds(r).some(id=>seen.has(id))||queue.some(q=>relatedIds(q).includes(String(r[15])))||(counts.get(r[4])||0)>=perCompany||(String(r[4]).toLowerCase()==='spacex'&&(counts.get(r[4])||0)>=quota.remaining))continue;
     seen.add(String(r[15]));queue.push(r);counts.set(r[4],(counts.get(r[4])||0)+1);
   }
   const fallback=selected.length?[]:queue.filter(r=>['Hold','Stretch'].includes(r[23])).slice(0,3);
   const ageExcluded=rows.filter(r=>r[0]==='Not Applied'&&r[33]!==false&&!postingWindow(r,now).eligible).length;
   const cause=queue.filter(r=>r[23]==='Hold'&&r[26]!=='Verified active').length ? 'Application-enabled verification is the main remaining blocker; automatic rechecks are prioritized.' : queue.some(r=>r[23]==='Stretch') ? 'Remaining recent roles have meaningful qualification gaps; no weak roles added to meet a quota.' : ageExcluded?'Only employer postings within '+MAX_POSTING_AGE_DAYS+' days with known dates qualify; old / unknown dates stay in Jobs.':'No suitable unapplied roles currently meet the evidence checks.';
-  return {day,ids:selected.map(r=>String(r[15])),daily:selected,queue,fallback,reason:selected.length<3?cause:''};
+  const newRoles=[],newSeen=new Set(selected.map(r=>String(r[15]))),newCounts=new Map();
+  for(const r of queueCandidates(rows,now,true).filter(r=>postingWindow(r,now).age<=FRESH_PRIORITY_DAYS)){
+    if(newRoles.length>=5)break;
+    if(newSeen.has(String(r[15]))||relatedIds(r).some(id=>newSeen.has(id))||(newCounts.get(r[4])||0)>=2)continue;
+    newRoles.push(r);newSeen.add(String(r[15]));newCounts.set(r[4],(newCounts.get(r[4])||0)+1);
+  }
+  const quotaReason=quota.blocked?'SpaceX paused: '+quota.count+' recorded submissions / '+quota.limit+' per 30 days. ':'';
+  return {day,ids:selected.map(r=>String(r[15])),daily:selected,queue,fallback,newRoles,quota,reason:selected.length<3?quotaReason+cause:''};
 }
 
 function todayFormula(){return '='+['Applied','Interviewing','Offer','Rejected','Withdrawn'].map(s=>'COUNTIFS(Jobs!B2:B,">="&TODAY(),Jobs!B2:B,"<"&TODAY()+1,Jobs!A2:A,"'+s+'")').join('+');}
@@ -368,6 +402,8 @@ function refreshDashboard(ss, rows=[], model={daily:[],reason:''}) {
   if(displayed.length)sh.getRange(9,1,displayed.length,9).setValues(displayed.map(r=>[
     textCell(r[4]),link(r),textCell(String(r[6]).length>100?'Multiple locations; see posting':r[6]),r[9]+' / '+r[7],r[20]||'Unknown',textCell(resumeLabel(r[31])),(model.daily.length?'Recommended — ':'Candidate only / '+r[23]+' — ')+textCell(r[24]),textCell(model.daily.length?r[25]:(r[28]||r[25])),track(r)]));
   sh.getRange(9,5,5,1).setNumberFormat('mmm d, yyyy');
+  const quota=model.quota||companyQuota(rows,'SpaceX');
+  sh.getRange(14,1).setValue('SpaceX: '+quota.count+' recorded submissions in 30 days; limit 10; '+quota.remaining+' slots remaining.'+(quota.blocked?' Paused. '+(quota.nextAvailable?'Next estimated slot: '+quota.nextAvailable+'. Employer portal controls exact timing.':'Application dates need reconciliation.'):'')+' Rejections / withdrawals still count.');
   sh.getRange(15,1).setValue('Follow-ups due / overdue — records and dates preserved');
   sh.getRange(16,1,1,9).setValues([['Company','Role','Employer posted','Status','Follow-up due','Notes / action','','','Record']]);
   const today=localDay();
@@ -383,6 +419,13 @@ function refreshDashboard(ss, rows=[], model={daily:[],reason:''}) {
   sh.getRange(28,1,1,8).setValues([['Recommended','=COUNTIF(Jobs!X2:X,"Recommended")','Stretch','=COUNTIF(Jobs!X2:X,"Stretch")','Hold','=COUNTIF(Jobs!X2:X,"Hold")','Duplicate','=COUNTIF(Jobs!X2:X,"Duplicate")']]);
   sh.getRange(31,1,1,4).setValues([['Not Interested',statusFormula('Not Interested'),'Withdrawn',statusFormula('Withdrawn')]]);
   sh.getRange(29,1).setValue('Resume categories are suggestions; no tailored resume is generated automatically. Open listings do not establish interview activity.');
+  sh.getRange(33,1).setValue('New Roles — employer posted today or within 5 days');
+  sh.getRange(34,1).setValue('Additional unapplied candidates; today\'s assigned roles are above. Stretch / Review and employer limits remain labeled. Dates come from the employer, never first seen.');
+  sh.getRange(35,1,1,9).setValues([['Company','Job / employer link','Location','Age (days)','Employer posted','Resume','Decision / uncertainty','Why this role','Record']]);
+  const fresh=model.newRoles||[];
+  if(fresh.length)sh.getRange(36,1,fresh.length,9).setValues(fresh.map(r=>[textCell(r[4]),link(r),textCell(String(r[6]).length>100?'Multiple locations; see posting':r[6]),postingWindow(r).age,r[20],resumeLabel(r[31]),(model.feedFresh===false?'Needs Review — stale feed':String(r[4]).toLowerCase()==='spacex'&&quota.blocked?'Limit reached — watch only':queueLabel(r))+' | '+textCell(r[24]),textCell(r[25]),track(r)]));
+  else sh.getRange(36,1).setValue('No additional suitable unapplied roles with verified employer publication dates in the last five days. No older roles added here.');
+  sh.getRange(36,5,5,1).setNumberFormat('mmm d, yyyy');
   if(sh.setFrozenRows)sh.setFrozenRows(8);
 }
 
@@ -397,6 +440,11 @@ function refreshViews(options={}) {
   const feedFresh=ageHours(stamp)<=36;
   const day=localDay();
   const model=dailyModel(rows,previous,{day,target:props.getProperty('capacityDay')===day?5:Number(props.getProperty('dailyTarget'))||3,queueLimit:Number(props.getProperty('priorityQueueLimit'))||24,defenseIds:new Set(loadChunks(props,'defenseIds'))});
+  model.feedFresh=feedFresh;
+  const settings=ss.getSheetByName('Settings');
+  settings.getRange('A35').setValue('Fresh priority');settings.getRange('B35').setValue('Qualified roles: today first, days 1–5 next, older backlog last. Original employer dates only.');
+  settings.getRange('A36').setValue('SpaceX application rule');settings.getRange('B36').setValue('10 submitted applications per rolling 30 days. Rejected / withdrawn count. Actual Jobs B dates; private to this Sheet.');
+  settings.getRange('A37').setValue('SpaceX recorded usage');settings.getRange('B37').setValue(model.quota.count+'/10; '+model.quota.remaining+' slots'+(model.quota.blocked?'; paused; next estimated slot '+(model.quota.nextAvailable||'unknown — reconcile dates'):''));
   if(!feedFresh){model.daily=[];model.ids=[];model.fallback=model.queue.slice(0,3);model.reason='Feed is over 36 hours old or missing; wait for successful collection / sync.';}
   props.setProperty('dailySelection',JSON.stringify({day:model.day,ids:model.ids}));
   const view=ensureView(ss,'Priority Queue','Apply Next');
@@ -420,7 +468,7 @@ function formatViews(ss,model={daily:[]}) {
   for(const [name,widths] of [['Daily Dashboard',[105,225,110,75,95,110,190,185,100]],['Priority Queue',[85,115,125,280,145,75,110,270,255,130,260,115]]]){
     const sh=ss.getSheetByName(name);if(!sh||!sh.setColumnWidth)continue;
     widths.forEach((w,i)=>sh.setColumnWidth(i+1,w));
-    sh.getRange(1,1,35,widths.length).setWrap(true).setVerticalAlignment('middle');
+    sh.getRange(1,1,45,widths.length).setWrap(true).setVerticalAlignment('middle');
     sh.getRange(name==='Daily Dashboard'?8:3,1,1,widths.length).setFontWeight('bold').setBackground('#e8eaed');
     if(name==='Daily Dashboard'){
       sh.setRowHeights(1,35,26);sh.setRowHeight(4,64);sh.setRowHeight(5,52);
@@ -431,6 +479,10 @@ function formatViews(ss,model={daily:[]}) {
       sh.setRowHeight(2,36);sh.setRowHeight(3,42);sh.setRowHeight(6,36);sh.setRowHeight(7,64);sh.setRowHeight(29,40);
       const n=model.daily.length||(model.fallback||[]).length;if(n)sh.setRowHeights(9,n,120);
       if(model.followupCount)sh.setRowHeights(17,model.followupCount,95);
+      for(const r of [14,33,34])sh.getRange(r,1,1,9).mergeAcross();
+      sh.setRowHeight(14,58);sh.setRowHeight(33,30);sh.setRowHeight(34,45);
+      sh.getRange(35,1,1,9).setFontWeight('bold').setBackground('#e8eaed');
+      if(model.newRoles?.length)sh.setRowHeights(36,model.newRoles.length,110);else {sh.getRange(36,1,1,9).mergeAcross();sh.setRowHeight(36,45);}
     }else {sh.getRange(1,1,1,12).mergeAcross();sh.getRange(2,1,1,12).mergeAcross();sh.setRowHeight(2,42);sh.setRowHeights(4,25,96);}
     if(sh.setHiddenGridlines)sh.setHiddenGridlines(true);
   }
@@ -444,4 +496,4 @@ function installDailyTrigger() {
   ScriptApp.newTrigger('syncJobs').timeBased().everyDays(1).atHour(15).inTimezone('Etc/UTC').create();
 }
 
-if (typeof module !== 'undefined') module.exports = {autoFields,validateFeed,indexRows,shortlist,textCell,statusFormula,HEADERS,STATUSES,QUEUE_HEADERS,ready,dailyModel,queueCandidates,ageHours,localDay,calendarDate,submittedToday,saveChunks,loadChunks,verifyHint,verifyUnapplied,DECISIONS,todayFormula,totalApplicationsFormula,queueLabel,resumeLabel,postingWindow,refreshDuplicateVisibility};
+if (typeof module !== 'undefined') module.exports = {autoFields,validateFeed,indexRows,shortlist,textCell,statusFormula,HEADERS,STATUSES,QUEUE_HEADERS,ready,dailyModel,queueCandidates,ageHours,localDay,calendarDate,submittedToday,saveChunks,loadChunks,verifyHint,verifyUnapplied,DECISIONS,todayFormula,totalApplicationsFormula,queueLabel,resumeLabel,postingWindow,refreshDuplicateVisibility,companyQuota,comparePriority};

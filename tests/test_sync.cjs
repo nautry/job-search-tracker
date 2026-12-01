@@ -183,3 +183,26 @@ assert.deepEqual(hidden,[3]);duplicate[0]='Applied';duplicate[3]='Keep my applic
 ctx.module.exports.refreshDuplicateVisibility({getSheetByName:()=>visibilitySheet},[canonical,duplicate],visibilityProps);
 assert.deepEqual(shown,[3]);assert.equal(duplicate[3],'Keep my application note');
 console.log('Recency/dedup regressions passed: rolling 45 days, unknown/future dates, no first-seen substitution, one representative and reversible history-safe alias collapse.');
+
+const freshNow=new Date('2026-11-30T18:00:00Z');
+const freshJob=(id,age=0,company='New employer',priority=70)=>Object.assign(candidate(id,company,priority),{20:new Date(freshNow.getTime()-age*86400000),27:freshNow});
+const older=freshJob('older',10,'Old employer',99),five=freshJob('five',5,'Five day employer',65),sameDay=freshJob('today',0,'Today employer',60);
+assert.equal(dailyModel([older,five,sameDay],{},{now:freshNow,target:1}).ids[0],'today');
+assert.equal(dailyModel([older,five],{},{now:freshNow,target:1}).ids[0],'five');
+const previousFresh=dailyModel([five],{},{now:freshNow,target:1});
+assert.equal(dailyModel([five,sameDay],previousFresh,{now:freshNow,target:1}).ids[0],'today');
+const spaceHistory=Array.from({length:10},(_,i)=>Object.assign(freshJob('sx-history-'+i,1,'SpaceX'),{0:i===0?'Rejected':i===1?'Withdrawn':'Applied',1:'2026-11-02'}));
+const sx=freshJob('sx-new',0,'SpaceX'),nonSx=freshJob('other',1,'Other');
+assert.equal(ctx.module.exports.companyQuota(spaceHistory,'SpaceX',freshNow).remaining,0);
+assert.equal(ctx.module.exports.companyQuota(spaceHistory,'SpaceX',freshNow).nextAvailable,'2026-12-02');
+const capped=dailyModel([...spaceHistory,sx,nonSx],{},{now:freshNow});
+assert.ok(!capped.ids.includes('sx-new'));assert.ok(capped.queue.every(r=>r[4]!=='SpaceX'));
+assert.ok(capped.newRoles.some(r=>r[15]==='sx-new')); // visible only as limit-reached watch item
+const nine=spaceHistory.slice(0,9),sx2=freshJob('sx-new-2',1,'SpaceX');
+assert.equal(dailyModel([...nine,sx,sx2],{},{now:freshNow,target:5}).daily.length,1);
+assert.equal(ctx.module.exports.companyQuota(spaceHistory,'SpaceX',new Date('2026-12-02T18:00:00Z')).count,0);
+const unknownApplication=Object.assign(freshJob('unknown-app',0,'SpaceX'),{0:'Applied',1:''});
+assert.equal(ctx.module.exports.companyQuota([unknownApplication],'SpaceX',freshNow).blocked,true);
+assert.ok(capped.newRoles.every(r=>ctx.module.exports.postingWindow(r,freshNow).age<=5));
+assert.ok(capped.newRoles.every(r=>!capped.ids.includes(r[15])));
+console.log('Fresh-priority / application-limit tests passed: day 0–5 dominance, displacing older assignments, rolling cap including rejected/withdrawn, available-slot bounds, release estimate and separate watch-only new roles.');

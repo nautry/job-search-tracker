@@ -20,7 +20,19 @@ def posting_age(published, now=None):
 
 
 def recency_points(age):
-    return 0 if age is None else next((p for c,p in [(3,10),(7,7),(14,4),(30,2)] if age<=c),0)
+    if age is None or age<0:return 0
+    return next((p for c,p in [(0,30),(5,24),(10,10),(20,4)] if age<=c),0)
+
+def publication_age(value,now=None):
+    """Original publication day on the tracker's Indianapolis calendar."""
+    from zoneinfo import ZoneInfo
+    try:
+        tz=ZoneInfo('America/Indiana/Indianapolis')
+        published=datetime.fromisoformat(str(value).replace('Z','+00:00'))
+        day=published.date() if len(str(value))==10 else published.replace(tzinfo=published.tzinfo or timezone.utc).astimezone(tz).date()
+        age=((now or datetime.now(timezone.utc)).astimezone(tz).date()-day).days
+        return age if age>=0 else None
+    except (ValueError,TypeError):return None
 
 
 def assess_eligibility(job,prefs,years,location_fit):

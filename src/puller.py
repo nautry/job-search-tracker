@@ -13,10 +13,10 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 if __package__:
-    from .eligibility import assess_eligibility, posting_age, recency_points
+    from .eligibility import assess_eligibility, posting_age, recency_points, publication_age
     from .lifecycle import normalize_url, identity_evidence, deduplicate, mark_related, availability, resume_variant, hours_since
 else:
-    from eligibility import assess_eligibility, posting_age, recency_points
+    from eligibility import assess_eligibility, posting_age, recency_points, publication_age
     from lifecycle import normalize_url, identity_evidence, deduplicate, mark_related, availability, resume_variant, hours_since
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -173,7 +173,7 @@ def assess(job, prefs):
         return None
     assessment = assess_eligibility(job, prefs, years, geo)
     flags.extend(assessment.pop("eligibility_flags"))
-    age = posting_age(job.get("posted_at"))
+    age = publication_age(job.get("posted_at"))
     freshness = recency_points(age)
     weights = prefs["ranking_weights"]
     priority = score * weights["fit"] + bonus * weights["location"] + freshness * weights["freshness"]
@@ -448,7 +448,8 @@ def run(root=ROOT):
     def check_priority(j):
         old=old_by_id.get(j['id'],{})
         fresh=old.get('verification_version')==2 and old.get('accepting_applications') and hours_since(old.get('last_confirmed_active'),timestamp)<24
-        return (1 if fresh else 0, {'Recommended':0,'Hold':1,'Stretch':2}.get(j['category'],3),-j['priority'],j['id'])
+        age=publication_age(j.get('posted_at'))
+        return (1 if fresh else 0, {'Recommended':0,'Hold':1,'Stretch':2}.get(j['category'],3),0 if age is not None and age<=5 else 1,age if age is not None and age<=5 else 0,-j['priority'],j['id'])
     candidates=sorted((j for j in apply_recency_policy(observed,prefs,timestamp) if j.get('queue_eligible')),key=check_priority)[:max(0,prefs.get('verification_budget',40)-len(missing))]
     checks = {}
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -464,13 +465,17 @@ def run(root=ROOT):
                 break
     for j in jobs:
         j.pop('observed_this_run', None)
-        j['posting_age'] = posting_age(j.get('posted_at'))
+        j['posting_age'] = publication_age(j.get('posted_at'))
+        points=recency_points(j['posting_age'])*prefs.get('ranking_weights',{}).get('freshness',1.5)
+        j['priority']=round(j['priority']-j.get('recency_points',0)+points,1)
+        j['recency_points']=points
     jobs=finalize_decisions(jobs,timestamp)
     jobs=apply_recency_policy(jobs,prefs,timestamp)
+    jobs.sort(key=lambda j:(not j.get('queue_eligible'),{'Recommended':0,'Stretch':1,'Hold':2}.get(j['category'],3),0 if j.get('posting_age') is not None and j['posting_age']<=5 else 1,j['posting_age'] if j.get('posting_age') is not None and j['posting_age']<=5 else 0,-j['priority'],j['id']))
     counts = {state: sum(j.get('availability_state') == state for j in jobs) for state in ['Verified active', 'Unverified', 'Stale', 'Confirmed closed']}
     counts['suspected_duplicate_records'] = sum(bool(j.get('related_ids')) for j in jobs)
     counts['exact_observations_collapsed'] = sum(j.get('exact_duplicates_collapsed', 0) for j in jobs)
-    feed = {"schema_version": 1, "decision_version": 2, "generated_at": timestamp, "source_status": sorted(health, key=lambda x: x["company"]), "jobs": jobs, "availability_summary": counts, "preferences": {k: prefs[k] for k in ['shortlist_limit','shortlist_per_company','stale_after_hours','defense_target','daily_target','priority_queue_limit','verification_budget','daily_capacity','verification_max_hours','sheet_verification_budget','decision_version','max_posting_age_days','reporting_timezone'] if k in prefs}, "config_hash": hashlib.sha256(json.dumps({'preferences':prefs,'boards':boards},sort_keys=True).encode()).hexdigest()}
+    feed = {"schema_version": 1, "decision_version": 2, "generated_at": timestamp, "source_status": sorted(health, key=lambda x: x["company"]), "jobs": jobs, "availability_summary": counts, "preferences": {k: prefs[k] for k in ['shortlist_limit','shortlist_per_company','stale_after_hours','defense_target','daily_target','priority_queue_limit','verification_budget','daily_capacity','verification_max_hours','sheet_verification_budget','decision_version','max_posting_age_days','reporting_timezone','fresh_priority_days','application_limits'] if k in prefs}, "config_hash": hashlib.sha256(json.dumps({'preferences':prefs,'boards':boards},sort_keys=True).encode()).hexdigest()}
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp = output.with_suffix(".tmp")
     tmp.write_text(json.dumps(feed, ensure_ascii=False, separators=(",", ":")) + "\n")

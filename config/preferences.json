@@ -283,5 +283,12 @@
   "verification_max_hours": 72,
   "sheet_verification_budget": 8,
   "max_posting_age_days": 45,
-  "reporting_timezone": "America/Indianapolis"
+  "reporting_timezone": "America/Indianapolis",
+  "fresh_priority_days": 5,
+  "application_limits": {
+    "SpaceX": {
+      "limit": 10,
+      "window_days": 30
+    }
+  }
 }
