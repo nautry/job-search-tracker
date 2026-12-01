@@ -3,7 +3,7 @@
 const HEADERS = ['Status','Applied date','Follow-up','Notes','Company','Job title','Location','Role fit','Location fit','Priority','Experience','Salary','Flags','Why match','Link','Job ID','Availability','First seen','Last seen','Source','Employer posted','Posting age (days)','Recency points','Recommendation','May 2027 eligibility','Fit reason','Availability state','Active confirmed','Verification detail','Related posting IDs','Duplicate review','Resume variant','Verified at','Queue eligible','Deferred until'];
 const STATUSES = ['Not Applied','Applied','Interviewing','Offer','Rejected','Not Interested','Withdrawn'];
 const QUEUE_HEADERS = ['Assignment','Recommendation','Company','Job / employer link','Location','Priority','Employer posted','Experience / May 2027 eligibility','Availability / duplicate check','Resume','Reason / next check','Record'];
-const SCRIPT_VERSION = '2026-11-30-freshness-limits-v6';
+const SCRIPT_VERSION = '2026-12-01-publication-calendar-v7';
 const MAX_POSTING_AGE_DAYS = 45;
 const FRESH_PRIORITY_DAYS = 5;
 const DECISIONS = ['Recommended','Stretch','Hold','Closed','Duplicate','Ineligible'];
@@ -45,7 +45,10 @@ function autoFields(j) {
 
 function postingDate(value) {
   const ms = Date.parse(value || '');
-  return Number.isFinite(ms) && ms <= Date.now() ? new Date(ms) : '';
+  if (!Number.isFinite(ms) || ms > Date.now()) return '';
+  // Date-only employer metadata is a calendar day, not midnight UTC (which
+  // displays as the preceding day in Indianapolis). Keep that stated day.
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(value)) ? String(value)+'T12:00:00Z' : ms);
 }
 
 function validateFeed(feed) {

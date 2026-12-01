@@ -3,6 +3,9 @@ const vm=require('node:vm');
 const assert=require('node:assert/strict');
 const ctx={module:{exports:{}},Date,Map,Set,Number,String,JSON};
 vm.runInNewContext(fs.readFileSync('google_apps_script/Code.gs','utf8'),ctx);
+assert.equal(ctx.localDay(ctx.postingDate('2026-11-30')),'2026-11-30');
+assert.equal(ctx.postingDate('2026-11-30T23:00:00Z').toISOString(),'2026-11-30T23:00:00.000Z');
+assert.equal(ctx.postingDate('2099-01-01'),'');
 const {validateFeed,indexRows,shortlist,textCell,statusFormula,ready,dailyModel,HEADERS}=ctx.module.exports;
 const feed={schema_version:1,generated_at:new Date().toISOString(),source_status:[],jobs:[{id:'a',title:'Engineer',url:'https://example.com',role_score:70,priority:80}]};
 validateFeed(feed);
@@ -206,3 +209,4 @@ assert.equal(ctx.module.exports.companyQuota([unknownApplication],'SpaceX',fresh
 assert.ok(capped.newRoles.every(r=>ctx.module.exports.postingWindow(r,freshNow).age<=5));
 assert.ok(capped.newRoles.every(r=>!capped.ids.includes(r[15])));
 console.log('Fresh-priority / application-limit tests passed: day 0–5 dominance, displacing older assignments, rolling cap including rejected/withdrawn, available-slot bounds, release estimate and separate watch-only new roles.');
+
