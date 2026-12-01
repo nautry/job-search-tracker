@@ -46,16 +46,31 @@ def get_json(url, payload=None):
 
 
 def location_fit(location, prefs):
+    # ATSs alternate between state names and USPS abbreviations. Normalize both
+    # sides, preserving comma-delimited state tokens so ordinary words don't match.
+    states={'Virginia':'VA','California':'CA','Washington':'WA','Colorado':'CO','Massachusetts':'MA','Texas':'TX','Arizona':'AZ','Florida':'FL','Oregon':'OR','New York':'NY','New Jersey':'NJ','North Carolina':'NC','Georgia':'GA','Utah':'UT','Ohio':'OH','Indiana':'IN','Illinois':'IL','Michigan':'MI','Wisconsin':'WI','Minnesota':'MN','Iowa':'IA','Missouri':'MO','Kansas':'KS','Nebraska':'NE','North Dakota':'ND','South Dakota':'SD','West Virginia':'WV','Tennessee':'TN'}
     loc = location.lower()
+    normalized=loc
+    for name,abbr in sorted(states.items(),key=lambda x:-len(x[0])):
+        normalized=re.sub(r',\s*'+re.escape(name.lower())+r'\b',', '+abbr.lower(),normalized)
     if any(re.search(r"\b" + re.escape(x) + r"\b", loc) for x in prefs["deprioritized_locations"]):
         return "Deprioritized region", -15
     for metro, names in prefs["preferred_metros"].items():
-        if any(re.search(r"\b" + re.escape(x) + r"\b", loc) for x in names):
+        if any(re.search(r"\b" + re.escape(x) + r"\b", normalized) or re.search(r"\b" + re.escape(x) + r"\b", loc) for x in names):
             return metro + " metro (commute review)", 10
     # State abbreviations require comma separation; do not match ordinary words.
     if re.search(r",\s*(OH|IN|IL|MI|WI|MN|IA|MO|KS|NE|ND|SD|WV)\b", location):
         return "Deprioritized region", -15
     return "Location review", 0
+
+
+def workday_publication(info):
+    # Workday CXS uses startDate for the posting's publication date; it is not
+    # the candidate employment start date (which must come from JD wording).
+    for key in ('datePosted','startDate'):
+        value=info.get(key)
+        if value and publication_age(value) is not None:return value
+    return ''
 
 
 def experience(text):
@@ -283,7 +298,7 @@ def collect(board):
             break
         try:
             d = get_json(api + path)["jobPostingInfo"]
-            jobs.append(canonical(board, d.get("jobReqId") or path.rsplit("_", 1)[-1], d.get("title", j["title"]), d.get("location", j.get("locationsText", "")), f"https://{board['host']}/en-US/{board['site']}{path}", d.get("jobDescription", ""), employment_type=d.get("timeType", ""), posted_at=d.get("datePosted", ""), employer_updated_at=d.get("postedOn", ""), detail_api=api + path, verification_result="closed" if d.get("canApply") is False else "", employer_requisition_id=d.get("jobReqId"), verification_detail="Official Workday detail retrieved; application link check pending"))
+            jobs.append(canonical(board, d.get("jobReqId") or path.rsplit("_", 1)[-1], d.get("title", j["title"]), d.get("location", j.get("locationsText", "")), f"https://{board['host']}/en-US/{board['site']}{path}", d.get("jobDescription", ""), employment_type=d.get("timeType", ""), posted_at=workday_publication(d), posting_date_source='Workday jobPostingInfo publication metadata', employer_updated_at=d.get("postedOn", ""), detail_api=api + path, verification_result="closed" if d.get("canApply") is False else "", employer_requisition_id=d.get("jobReqId"), verification_detail="Official Workday detail retrieved; application link check pending"))
             time.sleep(0.2)
         except (urllib.error.URLError, ValueError, KeyError) as e:
             complete = False
