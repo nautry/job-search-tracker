@@ -220,3 +220,38 @@ for(const title of ['Mechanical Assembler II (1st Shift)','Mechanical Engineer I
   assert.equal(dailyModel([out],{},{now}).queue.length,0);
 }
 console.log('Recent audit regressions passed: fresh candidates ahead of older reviews, non-engineering/internship queue exclusions, employer calendar dates.');
+
+
+// Industry preference is selection-only, with one policy supplied by preferences/feed.
+const industryPrefs=JSON.parse(fs.readFileSync('config/preferences.json','utf8'));
+const industryOptions={distribution:industryPrefs.industry_distribution,selection:industryPrefs.industry_selection,industries:new Map(),now};
+const pool=[];
+for(const [group,n] of [['defense',24],['non_defense',16]])for(let i=0;i<n;i++){
+ const r=candidate(group+i,group+' company '+Math.floor(i/2),80);r[20]=new Date(Date.now()-2*86400000);
+ pool.push(r);industryOptions.industries.set(r[15],{group,category:group==='defense'?'defense':i<8?'medical':i<12?'robotics':'consumer',features:['design','mechanisms']});
+}
+const choose=(xs,limit=24,opts=industryOptions)=>ctx.selectIndustry(xs,limit,xs,opts);
+const balanced=choose(pool);
+assert.equal(balanced.length,24);
+assert.equal(ctx.industrySummary(balanced,industryOptions).defense,16);
+assert.equal(ctx.industrySummary(balanced,industryOptions).non_defense,8);
+assert.equal(ctx.industrySummary(choose(pool,5),industryOptions).defense,3);
+const scarce=choose(pool.filter(r=>industryOptions.industries.get(r[15]).group==='defense'||r[15]==='non_defense0'));
+assert.equal(scarce.length,24);assert.equal(ctx.industrySummary(scarce,industryOptions).non_defense,1);
+const onlyNon=choose(pool.filter(r=>industryOptions.industries.get(r[15]).group==='non_defense'));
+assert.equal(onlyNon.length,16);assert.equal(ctx.industrySummary(onlyNon,industryOptions).defense,0);
+const exceptional=pool.map(r=>Object.assign([...r],{9:industryOptions.industries.get(r[15]).group==='defense'?100:60}));
+assert.equal(ctx.industrySummary(choose(exceptional),industryOptions).defense,24);
+const freshDefense=pool.map(r=>Object.assign([...r],{20:new Date(Date.now()-(industryOptions.industries.get(r[15]).group==='defense'?1:10)*86400000)}));
+assert.equal(ctx.industrySummary(choose(freshDefense),industryOptions).defense,24);
+const duplicates=[...pool,Object.assign([...pool[0]],{15:'alias',29:pool[0][15]})];
+industryOptions.industries.set('alias',industryOptions.industries.get(pool[0][15]));
+const dedup=choose(duplicates);assert.equal(new Set(dedup.map(r=>r[15])).size,dedup.length);assert.ok(!(dedup.some(r=>r[15]==='alias')&&dedup.some(r=>r[15]===pool[0][15])));
+const constrained=pool.map((r,i)=>Object.assign([...r],i===0?{0:'Applied'}:i===1?{0:'Rejected'}:i===2?{0:'Not Interested'}:i===3?{34:new Date(Date.now()+86400000)}:i===4?{26:'Confirmed closed'}:i===5?{33:false,4:'RTX'}:{}));
+const constrainedModel=ctx.dailyModel(constrained,{},industryOptions);
+assert.ok(constrainedModel.queue.every(r=>r[0]==='Not Applied'&&r[4]!=='RTX'&&r[26]!=='Confirmed closed'&&!r[34]));
+const recentDefense=Array.from({length:8},(_,i)=>Object.assign([...pool[i]],{0:'Applied',1:new Date(Date.now()-86400000)}));
+const diverse=ctx.dailyModel([...pool,...recentDefense],{},{...industryOptions,target:3});
+assert.ok(diverse.daily.some(r=>industryOptions.industries.get(r[15]).group==='non_defense'));
+assert.equal(ctx.industryPolicy({distribution:{defense:.65,medical:.5}}),null);
+console.log('Industry tests passed: 16/8 target, small queues, shortages/backfill, exceptional fit, freshness protection, history diversity, duplicate and application safeguards.');

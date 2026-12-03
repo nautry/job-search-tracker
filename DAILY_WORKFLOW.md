@@ -42,6 +42,20 @@ Exact duplicate groups retain one canonical representative and all linked histor
 
 Use **Job search → Refresh dashboard / refill** to rebuild views and perform limited supported checks without rerunning the collector. Updating Jobs A:D or AI triggers a views-only refill. **Refresh jobs** imports the existing feed. Trigger GitHub Run workflow only after a missed/failed collection. Sources shows partial coverage and failures, including RTX; source archives stay hidden and are not recreated on every refresh. No archive/application records are deleted.
 
-To install this iteration, open the existing Sheet → Extensions → Apps Script. Replace Code.gs with the current repository version, save, and run **syncJobs** once. Reuse the existing syncJobs trigger; do not add another one. Reopen the Sheet for the menu. Confirm Settings!B5 reports success and B25 includes **2026-11-25-recency-dedup-v5** (or a newer version). A GitHub commit alone does not deploy the bound script. Settings records the actual script version only after successful sync; any connector-generated preview is explicitly labeled pending until installation is verified. The existing v4 script honors the new feed's queue-eligibility gates, while v5 adds calendar-boundary checks and reversible alias-row collapsing within the Sheet. Native Jobs table dropdowns and typed date columns are preserved without reapplying incompatible range formatting.
+To install this iteration, open the existing Sheet → Extensions → Apps Script. Replace Code.gs with the current repository version, save, and run **syncJobs** once. Reuse the existing syncJobs trigger; do not add another one. Reopen the Sheet for the menu. Confirm Settings!B5 reports success and B25 includes **2026-12-03-industry-selection-v8** (or a newer version). A GitHub commit alone does not deploy the bound script. Settings records the actual script version only after successful sync; any connector-generated preview is explicitly labeled pending until installation is verified. The existing v4 script honors the new feed's queue-eligibility gates, while v5 adds calendar-boundary checks and reversible alias-row collapsing within the Sheet. Native Jobs table dropdowns and typed date columns are preserved without reapplying incompatible range formatting.
 
 If contextual AI interpretation would help with a material ambiguity, an optional Work-mode session can inspect the at-most-three candidate-only rows and public descriptions, record supported findings and suggest a targeted next step. This is on-demand assistance, not AI running in the daily schedule. Preserve the RTX offer and follow-up until the applicant intentionally changes them.
+
+
+
+### Industry diversity
+The queue now aims for 65% defense / 35% non-defense among comparable suitable
+roles. Medical devices and surgical robotics lead the non-defense preferences.
+Apply / Stretch / Needs Review meanings and the 0–5-day posting preference remain.
+Unknown programs are labeled separately. Check the queue subtitle and Settings for
+the actual mix; a shortfall means qualified supply or quality/freshness took priority.
+Daily recommendations use recent recorded application history for diversity across
+sessions. There is no required daily split and no need to run the collector again.
+Choose Mechanical Design, Test/R&D, or Mechatronics; submit at the employer, then
+record status, actual date and notes in Jobs A:D. Aim for 1–3 suitable applications
+in 30–60 minutes. RTX remains in history but is excluded from recommendations.

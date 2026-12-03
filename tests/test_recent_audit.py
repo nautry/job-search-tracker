@@ -13,6 +13,8 @@ class RecentAudit(unittest.TestCase):
             self.assertIn(metro,location_fit(a,PREFS)[0])
         self.assertEqual(location_fit('Sterling, Illinois, United States',PREFS)[1],-15)
         self.assertEqual(location_fit('Sterling, Colorado',PREFS)[0],'Location review')
+        self.assertIn('Boston',location_fit('United States - Massachusetts - Burlington',PREFS)[0])
+        self.assertIn('Los Angeles',location_fit('United States - California - Sylmar',PREFS)[0])
     def test_workday_publication_field_is_not_discarded(self):
         self.assertEqual(workday_publication({'startDate':'2026-11-30','postedOn':'Posted Today'}),'2026-11-30')
         self.assertEqual(workday_publication({'datePosted':'2026-11-20','startDate':'2026-11-30'}),'2026-11-20')
@@ -28,3 +30,4 @@ class RecentAudit(unittest.TestCase):
         screened=assess(jobs[0],PREFS)
         self.assertEqual(screened['qualification_category'],'Recommended')
         self.assertIn('timing unconfirmed',screened['start_eligibility'])
+

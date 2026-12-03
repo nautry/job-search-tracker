@@ -13,9 +13,11 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 if __package__:
+    from .industry import classify_industry
     from .eligibility import assess_eligibility, posting_age, recency_points, publication_age
     from .lifecycle import normalize_url, identity_evidence, deduplicate, mark_related, availability, resume_variant, hours_since
 else:
+    from industry import classify_industry
     from eligibility import assess_eligibility, posting_age, recency_points, publication_age
     from lifecycle import normalize_url, identity_evidence, deduplicate, mark_related, availability, resume_variant, hours_since
 
@@ -51,6 +53,10 @@ def location_fit(location, prefs):
     states={'Virginia':'VA','California':'CA','Washington':'WA','Colorado':'CO','Massachusetts':'MA','Texas':'TX','Arizona':'AZ','Florida':'FL','Oregon':'OR','New York':'NY','New Jersey':'NJ','North Carolina':'NC','Georgia':'GA','Utah':'UT','Ohio':'OH','Indiana':'IN','Illinois':'IL','Michigan':'MI','Wisconsin':'WI','Minnesota':'MN','Iowa':'IA','Missouri':'MO','Kansas':'KS','Nebraska':'NE','North Dakota':'ND','South Dakota':'SD','West Virginia':'WV','Tennessee':'TN'}
     loc = location.lower()
     normalized=loc
+    # Workday can supply country-state-city rather than city, state.
+    for name,abbr in states.items():
+        m=re.search(r'united states\s*[-–>]\s*'+re.escape(name.lower())+r'\s*[-–>]\s*([a-z .]+)',loc)
+        if m:normalized=m.group(1).strip()+', '+abbr.lower()
     for name,abbr in sorted(states.items(),key=lambda x:-len(x[0])):
         normalized=re.sub(r',\s*'+re.escape(name.lower())+r'\b',', '+abbr.lower(),normalized)
     if any(re.search(r"\b" + re.escape(x) + r"\b", loc) for x in prefs["deprioritized_locations"]):
@@ -202,7 +208,7 @@ def assess(job, prefs):
     flags.extend(["Employer publication date unavailable"] if age is None else
                  ["Posting over 45 days old; verify availability"] if age > 45 else [])
     return {k: v for k, v in {
-        **job, **assessment, **identity_evidence(job), "requisition_id": str(job.get("requisition_id") or job["id"].split(":", 2)[-1]), "resume_variant": resume_variant(job), "use_case": use_case, "use_case_adjustment": 0,
+        **job, **assessment, **classify_industry(job), **identity_evidence(job), "requisition_id": str(job.get("requisition_id") or job["id"].split(":", 2)[-1]), "resume_variant": resume_variant(job), "use_case": use_case, "use_case_adjustment": 0,
         "role_score": score, "priority": round(max(0, min(100, priority)), 1),
         "location_fit": geo, "experience": f"{years}+ years required (parsed)" if years is not None else "Early-career wording; numeric minimum not extracted" if assessment["screening_evidence"]["entry_signal"] else "Experience level unresolved by automatic screening",
         "salary": salary, "flags": "; ".join(flags), "evidence": "; ".join(evidence),
@@ -213,7 +219,7 @@ def assess(job, prefs):
 def canonical(board, raw_id, title, location, url, description, **extra):
     if not re.match(r"https://", url or ""):
         raise ValueError("Missing HTTPS posting URL")
-    return {"id": f"{board['provider']}:{board['slug']}:{raw_id}", "source": board["slug"], "provider_job_id": str(raw_id), "company": board["company"], "title": title, "location": location or "Location not supplied", "url": normalize_url(url), "description": plain(description), "use_case_sector": board.get("use_case_sector", "unknown"), **extra}
+    return {"id": f"{board['provider']}:{board['slug']}:{raw_id}", "source": board["slug"], "provider_job_id": str(raw_id), "company": board["company"], "title": title, "location": location or "Location not supplied", "url": normalize_url(url), "description": plain(description), "use_case_sector": board.get("use_case_sector", "unknown"), "industry_default":board.get("industry_default","unknown"), "industry_basis":board.get("industry_basis",""), **extra}
 
 
 def collect(board):
@@ -482,7 +488,11 @@ def run(root=ROOT):
             if row['id'] == j['id']:
                 jobs[i] = availability(row, {k: checked[k] for k in ['verification_result', 'verification_detail']}, timestamp, False, {})
                 break
+    board_by_source={b['slug']:b for b in boards}
     for j in jobs:
+        if not j.get('industry_group'):
+            b=board_by_source.get(j.get('source'),{})
+            j.update(classify_industry({**j,'industry_default':b.get('industry_default','unknown'),'industry_basis':b.get('industry_basis','')}))
         j.pop('observed_this_run', None)
         j['posting_age'] = publication_age(j.get('posted_at'))
         points=recency_points(j['posting_age'])*prefs.get('ranking_weights',{}).get('freshness',1.5)
@@ -494,13 +504,13 @@ def run(root=ROOT):
     counts = {state: sum(j.get('availability_state') == state for j in jobs) for state in ['Verified active', 'Unverified', 'Stale', 'Confirmed closed']}
     counts['suspected_duplicate_records'] = sum(bool(j.get('related_ids')) for j in jobs)
     counts['exact_observations_collapsed'] = sum(j.get('exact_duplicates_collapsed', 0) for j in jobs)
-    feed = {"schema_version": 1, "decision_version": 2, "generated_at": timestamp, "source_status": sorted(health, key=lambda x: x["company"]), "jobs": jobs, "availability_summary": counts, "preferences": {k: prefs[k] for k in ['shortlist_limit','shortlist_per_company','stale_after_hours','defense_target','daily_target','priority_queue_limit','verification_budget','daily_capacity','verification_max_hours','sheet_verification_budget','decision_version','max_posting_age_days','reporting_timezone','fresh_priority_days','application_limits'] if k in prefs}, "config_hash": hashlib.sha256(json.dumps({'preferences':prefs,'boards':boards},sort_keys=True).encode()).hexdigest()}
+    feed = {"schema_version": 1, "decision_version": 2, "generated_at": timestamp, "source_status": sorted(health, key=lambda x: x["company"]), "jobs": jobs, "availability_summary": counts, "preferences": {k: prefs[k] for k in ['shortlist_limit','shortlist_per_company','stale_after_hours','defense_target','daily_target','priority_queue_limit','verification_budget','daily_capacity','verification_max_hours','sheet_verification_budget','decision_version','max_posting_age_days','reporting_timezone','fresh_priority_days','application_limits','industry_distribution','industry_selection'] if k in prefs}, "config_hash": hashlib.sha256(json.dumps({'preferences':prefs,'boards':boards},sort_keys=True).encode()).hexdigest()}
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp = output.with_suffix(".tmp")
     tmp.write_text(json.dumps(feed, ensure_ascii=False, separators=(",", ":")) + "\n")
     tmp.replace(output)
     with output.with_suffix(".csv").open("w", newline="") as f:
-        fields = ["id", "company", "title", "location", "role_score", "location_fit", "priority", "experience", "salary", "flags", "evidence", "url", "source", "first_seen", "last_seen", "availability", "posted_at", "posting_age", "recency_points", "category", "start_eligibility", "fit_reason", "defense", "availability_state", "last_confirmed_active", "availability_checked_at", "verification_detail", "duplicate_state", "related_ids", "resume_variant", "queue_eligible", "qualification_category", "decision_reason", "application_state", "accepting_applications", "application_url", "application_evidence"]
+        fields = ["id", "company", "title", "location", "role_score", "location_fit", "priority", "experience", "salary", "flags", "evidence", "url", "source", "first_seen", "last_seen", "availability", "posted_at", "posting_age", "recency_points", "category", "start_eligibility", "fit_reason", "defense", "availability_state", "last_confirmed_active", "availability_checked_at", "verification_detail", "duplicate_state", "related_ids", "resume_variant", "industry_group", "industry_category", "industry_confidence", "industry_evidence", "similar_role_features", "queue_eligible", "qualification_category", "decision_reason", "application_state", "accepting_applications", "application_url", "application_evidence"]
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         for j in jobs:
@@ -511,4 +521,5 @@ def run(root=ROOT):
 if __name__ == "__main__":
     argparse.ArgumentParser(description=__doc__).parse_args()
     run()
+
 
