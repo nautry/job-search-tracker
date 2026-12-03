@@ -405,6 +405,10 @@ def apply_recency_policy(jobs,prefs,timestamp):
         j['posting_window_age']=age
         j['recency_state']='Unknown employer posting date' if age is None else 'Future employer posting date' if age<0 else 'Older than '+str(limit)+' days' if age>limit else 'Within '+str(limit)+' days'
         if age is None or not 0<=age<=limit:j['queue_eligible']=False
+        # Retain collection/history while withholding selected employers from
+        # every application view; never rewrite application statuses.
+        if j.get('company','').casefold() in {c.casefold() for c in prefs.get('queue_excluded_companies',[])}:
+            j['queue_eligible']=False
     return jobs
 
 def reconcile(previous, observed, health, timestamp):

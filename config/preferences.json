@@ -236,6 +236,7 @@
   ],
   "max_required_years": 3,
   "excluded_companies": [],
+  "queue_excluded_companies": ["RTX"],
   "excluded_keywords": [],
   "required_location_keywords": [],
   "excluded_location_keywords": [],
