@@ -255,3 +255,11 @@ const diverse=ctx.dailyModel([...pool,...recentDefense],{},{...industryOptions,t
 assert.ok(diverse.daily.some(r=>industryOptions.industries.get(r[15]).group==='non_defense'));
 assert.equal(ctx.industryPolicy({distribution:{defense:.65,medical:.5}}),null);
 console.log('Industry tests passed: 16/8 target, small queues, shortages/backfill, exceptional fit, freshness protection, history diversity, duplicate and application safeguards.');
+
+const reviewRows=[0,7,8,14,15,45,46].map(age=>Object.assign(freshJob('d'+age,age),{7:80,14:'https://example.com',16:'Seen in latest search',27:freshNow}));
+const unknown=Object.assign([...reviewRows[0]],{15:'unknown',20:'Unknown',33:false});
+const blockedForm=Object.assign([...reviewRows[0]],{15:'blockedForm',26:'Unverified',28:'HTTP 403'});
+const groups=ctx.reviewGroups([...reviewRows,unknown,blockedForm,Object.assign([...unknown],{4:'RTX',15:'blocked'})],{feedFresh:true},freshNow);
+assert.deepStrictEqual(Object.values(groups).map(a=>a.length),[2,2,0,1,2,1]);
+assert.match(ctx.evidenceLabel(blockedForm,freshNow),/Listed by employer.*403/);
+console.log('Phase 1 review windows, unknown dates, blocked forms and employer exclusion passed.');

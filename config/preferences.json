@@ -62,6 +62,7 @@
       "kent, wa"
     ],
     "Boston": [
+      "needham, ma",
       "boston",
       "somerville",
       "cambridge",
@@ -79,6 +80,7 @@
       "queens",
       "jersey city"
     ],
+    "Baltimore": ["middle river, md", "baltimore, md"],
     "Washington DC": [
       "washington, dc",
       "washington d.c.",
@@ -292,7 +294,7 @@
   "sheet_verification_budget": 8,
   "max_posting_age_days": 45,
   "reporting_timezone": "America/Indianapolis",
-  "fresh_priority_days": 5,
+  "fresh_priority_days": 7,
   "application_limits": {
     "SpaceX": {
       "limit": 10,

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import re
 
 EXCLUDED_DUTIES = re.compile(r'\b(?:manufacturing|production|process|industrial|tooling|factory automation)\b|\b(?:manufacturing|production|process|industrial|tooling|factory automation|supplier development|equipment|quality)\s+(?:\w+\s+)?engineer(?:ing)?\b|\b(?:tooling|factory automation|production automation|sourcing|procurement|construction|welding|facilities|HVAC|technician|field service)\b|engineer,\s*automation\b', re.I)
-HARDWARE_DUTIES = re.compile(r'\b(?:CAD|SolidWorks|Creo|CATIA|autodesk|mechanisms?|mechanical design|machine design|mechanical testing|hardware test|test fixtures?|electromechanical|mechatronics?|engineering drawings|prototypes?|structural analysis|GD&T|flight.test|data acquisition|environmental testing|electrical integration)\b', re.I)
+HARDWARE_DUTIES = re.compile(r'\b(?:CAD|SolidWorks|Creo|CATIA|autodesk|mechanisms?|mechanical design|machine design|mechanical testing|hardware validation|design verification|physical prototyping|hardware test|test fixtures?|electromechanical|mechatronics?|engineering drawings|prototypes?|structural analysis|GD&T|flight.test|data acquisition|environmental testing|electrical integration)\b', re.I)
 DEGREE = re.compile(r'mechanical|aerospace|mechatronics|engineering (?:or related|discipline|field)|related engineering', re.I)
 ENTRY_TITLE = re.compile(r'\b(?:new.grad(?:uate)?|entry.level|early.career|university.grad|recent graduate|engineer\s+i|associate\s+(?:mechanical\s+)?engineer)\b', re.I)
 PROJECT_EQUIVALENCE = re.compile(r'(?:internships?|co.ops?|(?:academic|course|student|design|relevant) projects?|coursework).{0,110}(?:count|qualif|acceptable|consider|equival|included)|(?:accept|include|count|qualif|equival).{0,90}(?:internships?|co.ops?|academic projects?|coursework)',re.I)
@@ -43,6 +43,8 @@ def assess_eligibility(job,prefs,years,location_fit):
     cohort=re.search(r'\b(20\d{2})\s+(?:new.grad|grad(?:uate)?|early.career)|(?:new.grad|grad(?:uate)?|early.career).{0,15}\b(20\d{2})\b',title,re.I)
     old_cohort=cohort and int(next(v for v in cohort.groups() if v))<int(year) and year not in title
     early_date=re.search(rf'(?:start|begin|join|available|commence|graduat\w*|complete).{{0,65}}\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|Winter)\s+{year}\b',text,re.I)
+    if early_date and re.search(rf'(?:through|to|and|[-–])\s*(?:May|June|July|August|September|October|November|December)\s+{year}',text[early_date.end():early_date.end()+30],re.I):
+        early_date = None
     immediate=re.search(r'(?:must|expected|required|able|available).{0,45}(?:start|join|begin).{0,35}(?:immediately|within\s+(?:30|60|90|one|two|three).{0,12}(?:days?|months?))|\bimmediate (?:start|openings)\b|\bstart immediately\b',text,re.I)
     old_degree=re.search(r'graduat\w*.{0,45}(?:by|before|in).{0,20}(?:202[0-6])\b',text,re.I)
     too_early=bool(old_cohort or early_date or immediate or (old_degree and year not in text))
@@ -62,7 +64,8 @@ def assess_eligibility(job,prefs,years,location_fit):
     if nonfull:blockers.append('Internship / temporary / non-full-time position')
     matches=list(dict.fromkeys(m.lower() for m in HARDWARE_DUTIES.findall(desc)))
     scope=not EXCLUDED_DUTIES.search(title) and bool(matches)
-    if not scope:blockers.append('Duties outside preferred mechanical design / development / hardware test scope')
+    missing_details = not desc.strip() and not EXCLUDED_DUTIES.search(title)
+    if not scope and not missing_details:blockers.append('Duties outside preferred mechanical design / development / hardware test scope')
     preferred_location=not location_fit.startswith(('Deprioritized','Location review'))
     if not preferred_location:blockers.append('Location outside the selected metro preferences or unresolved')
     # Interpret requirement wording across the full available description, not title alone.
@@ -82,9 +85,12 @@ def assess_eligibility(job,prefs,years,location_fit):
     work_auth=bool(re.search(r'citizen|u\.?s\.? person|ITAR|export.control|work authori[sz]ation|sponsorship|clearance',desc,re.I))
     if work_auth:caveats.append('Personal export / citizenship / clearance eligibility not verified')
     equivalent=any(PROJECT_EQUIVALENCE.search(line) for line in desc.splitlines() if re.search(r'\byears?\b.*\bexperience\b',line,re.I))
+    if re.search(r'\b(?:do not|does not|will not|not|cannot) (?:be )?(?:count|consider|accept|include|qualif)|excluding internships?',desc,re.I):
+        equivalent=False
     explicit_entry=bool(ENTRY_TITLE.search(title) or re.search(r'no (?:prior )?(?:professional )?experience required|0\s*[-–to]+\s*1\s*years?|recent graduate|entry.level',desc,re.I))
     if years is not None and (years>=3 or years>prefs.get('max_required_years',3)):blockers.append(f'{years}+ required years exceeds realistic entry-level scope')
     if blockers:category='Ineligible';reason=blockers[0]
+    elif missing_details:category='Hold';reason='Missing employer description; check duties and minimums'
     elif active_clearance:category='Hold';reason=flags[0]
     elif years==2 and not equivalent:category='Stretch';reason='Two required years; educational/project equivalence not established'
     elif years is None and not explicit_entry:category='Hold';reason='Experience level is materially ambiguous; automatic requirement check pending'

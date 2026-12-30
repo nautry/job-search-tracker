@@ -21,6 +21,12 @@ else:
     from eligibility import assess_eligibility, posting_age, recency_points, publication_age
     from lifecycle import normalize_url, identity_evidence, deduplicate, mark_related, availability, resume_variant, hours_since
 
+if __package__:
+    from . import coverage as health_tools
+else:
+    import coverage as health_tools
+
+pacer = health_tools.Workday()
 ROOT = Path(__file__).resolve().parents[1]
 HEADERS = {"User-Agent": "PublicJobTracker/1.0", "Accept": "application/json"}
 SENIOR = re.compile(r"\b(senior|sr\.?|principal|staff|lead|manager|director|head|chief|iii|iv|v)\b", re.I)
@@ -42,9 +48,13 @@ def plain(value):
 def get_json(url, payload=None):
     data = None if payload is None else json.dumps(payload).encode()
     req = urllib.request.Request(url, data=data, headers={**HEADERS, **({"Content-Type": "application/json"} if data else {})})
-    # No retries on 403/429, no proxies or access-control bypasses.
-    with urllib.request.urlopen(req, timeout=35) as response:
-        return json.load(response)
+    def fetch():
+        with urllib.request.urlopen(req, timeout=20) as response:
+            return json.load(response)
+    host = urlsplit(url).hostname or ''
+    if host.endswith('.myworkdayjobs.com'):
+        return pacer.request((url, data), host, fetch)
+    return fetch()
 
 
 def location_fit(location, prefs):
@@ -83,6 +93,10 @@ def experience(text):
     """Extract requirements conservatively; preferred experience does not exclude."""
     words={"zero":"0","one":"1","two":"2","three":"3","four":"4","five":"5","six":"6","seven":"7","eight":"8","nine":"9","ten":"10"}
     text=re.sub(r"\b("+"|".join(words)+r")\b",lambda m:words[m.group(0).lower()],text,flags=re.I).replace("-to-"," to ")
+    text = re.sub(r"(?i)\bB\.S\.", "BS", text)
+    text = re.sub(r"(?i)\bM\.S\.", "Master", text)
+    text = re.sub(r"(?im)^\s*(?:preferred qualifications|nice to have|bonus points)\s*:?[^\n]*(?:\n(?![^\n]*(?:required|must|minimum|basic qualifications|responsibilities))[^\n]*)*", "", text)
+    text = re.sub(r"(?i)(experience)\s*(?:is )?(?:required)?\s*[,;]?\s*(?:and )?\d+\+? years?(?: of [^,;.\n]+?)? preferred",r"\1",text)
     chunks = re.split(r"(?<=[.!?;])\s+|[\n\r]", text)
     minimums = []
     for chunk in chunks:
@@ -260,7 +274,14 @@ def collect(board):
                     continue
                 if SENIOR.search(j["name"]) or not re.search(board.get("title_pattern", ROLE.pattern), j["name"], re.I):
                     continue
-                detail = get_json(api + "/" + j["id"])
+                try:
+                    detail = get_json(api + "/" + j["id"])
+                except (urllib.error.URLError, ValueError, OSError) as error:
+                    complete = False
+                    errors.append(f"Detail: {error}")
+                    if getattr(error, 'code', None) in (403, 429):
+                        return jobs, False, errors
+                    continue
                 sections = detail.get("jobAd", {}).get("sections", {})
                 description = "\n".join(v.get("text", "") for v in sections.values() if isinstance(v, dict))
                 jobs.append(canonical(board, j["id"], j["name"], j["location"].get("fullLocation", j["location"].get("city", "")), detail.get("applyUrl") or f"https://jobs.smartrecruiters.com/{slug}/{j['id']}", description, posted_at=j.get("releasedDate", ""), employment_type=j.get("typeOfEmployment", {}).get("label", "")))
@@ -275,7 +296,7 @@ def collect(board):
     api = f"https://{board['host']}/wday/cxs/{board['tenant']}/{board['site']}"
     listings = {}
     complete = True
-    for term in board["search_terms"]:
+    for term in dict.fromkeys(board["search_terms"]):
         for page in range(board.get("max_pages", 8)):
             try:
                 d = get_json(api + "/jobs", {"appliedFacets": {}, "limit": 20, "offset": page * 20, "searchText": term})
@@ -297,7 +318,11 @@ def collect(board):
                 if isinstance(e, urllib.error.HTTPError) and e.code in (403, 429):
                     return jobs, False, errors
                 break
-    for i, (path, j) in enumerate(listings.items()):
+    # Prefer targeted hardware over generic manufacturing when detail caps bind.
+    ordered = sorted(listings.items(), key=lambda pair: (
+        bool(re.search(r'manufacturing|process engineer', pair[1]['title'], re.I)),
+        not bool(re.search(r'engineer I\b|new grad|entry.level', pair[1]['title'], re.I))))
+    for i, (path, j) in enumerate(ordered):
         if i >= board.get("max_details", 100):
             complete = False
             errors.append("Detail cap reached")
@@ -447,11 +472,20 @@ def run(root=ROOT):
     prefs = json.loads((root / "config/preferences.json").read_text())
     boards = [b for b in json.loads((root / "config/boards.json").read_text()) if b.get("enabled", True)]
     output = root / "data/jobs.json"
-    previous = json.loads(output.read_text()).get("jobs", []) if output.exists() else []
+    global pacer
+    pacer = health_tools.Workday()
+    prior = json.loads(output.read_text()) if output.exists() else {}
+    previous = prior.get("jobs", [])
+    history = {x['source']:x for x in prior.get('source_status', [])}
+    seed = root / 'config/health_baseline.json'
+    if seed.exists():
+        baseline = json.loads(seed.read_text())
+        if prior.get('generated_at') == baseline['generated_at']:
+            history = baseline['sources']
     timestamp = now()
     observed, health = [], []
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = {pool.submit(collect, b): b for b in boards}
+    with ThreadPoolExecutor(max_workers=3) as pool, ThreadPoolExecutor(max_workers=1) as wd:
+        futures = {(wd if b['provider']=='workday' else pool).submit(collect, b): b for b in boards}
         for f in as_completed(futures):
             b = futures[f]
             try:
@@ -462,32 +496,27 @@ def run(root=ROOT):
                 detail = "; ".join(errors)[:1500]
             except Exception as e:
                 raw, matching, state, detail = [], [], "failed", f"{type(e).__name__}: {e}"
-            health.append({"source": b["slug"], "full_board": b["provider"] in ("greenhouse", "ashby", "lever") and state == "ok", "company": b["company"], "status": state, "scope": "Keyword search with page/detail caps" if b["provider"] == "workday" else "Paginated board; US hardware-title prefilter" if b["provider"] == "smartrecruiters" else "Full public board", "collected": len(raw), "matched": len(matching), "checked_at": timestamp, "error": detail, "careers_url": b["careers_url"], "context": b["context"]})
+            health.append({"provider": b["provider"], "source": b["slug"], "full_board": b["provider"] in ("greenhouse", "ashby", "lever") and state == "ok", "company": b["company"], "status": state, "scope": "Keyword search with page/detail caps" if b["provider"] == "workday" else "Paginated board; US hardware-title prefilter" if b["provider"] == "smartrecruiters" else "Full public board", "collected": len(raw), "matched": len(matching), "checked_at": now(), "error": detail, "careers_url": b["careers_url"], "context": b["context"]})
             print(f"{b['company']}: {state}; {len(raw)} collected; {len(matching)} matches", flush=True)
     # Private application statuses remain in Sheets. There, the same sync performs
     # a small read-only check of the strongest unapplied records. This public pass
     # rotates checks instead of repeatedly spending the budget on fresh positives.
-    observed_ids={j['id'] for j in observed}
-    missing=sorted((j for j in previous if j.get('qualification_category') in ('Recommended','Stretch') and j['id'] not in observed_ids),key=lambda j:-j['priority'])[:4]
     old_by_id={j['id']:j for j in previous}
     def check_priority(j):
         old=old_by_id.get(j['id'],{})
         fresh=old.get('verification_version')==2 and old.get('accepting_applications') and hours_since(old.get('last_confirmed_active'),timestamp)<24
         age=publication_age(j.get('posted_at'))
-        return (1 if fresh else 0, {'Recommended':0,'Hold':1,'Stretch':2}.get(j['category'],3),0 if age is not None and age<=5 else 1,age if age is not None and age<=5 else 0,-j['priority'],j['id'])
-    candidates=sorted((j for j in apply_recency_policy(observed,prefs,timestamp) if j.get('queue_eligible')),key=check_priority)[:max(0,prefs.get('verification_budget',40)-len(missing))]
+        return (1 if fresh else 0, 0 if age is not None and 0<=age<=7 else 1, j['id'] in old_by_id, {'Recommended':0,'Hold':1,'Stretch':2}.get(j['category'],3),0 if age is not None and age<=5 else 1,age if age is not None and age<=5 else 0,-j['priority'],j['id'])
+    candidates=sorted((j for j in apply_recency_policy(observed,prefs,timestamp) if j.get('queue_eligible') and not check_priority(j)[0] and j.get('verification_result')!='closed'
+                       and not ('HTTP 403' in old_by_id.get(j['id'],{}).get('verification_detail','')
+                                and hours_since(old_by_id[j['id']].get('availability_checked_at'), timestamp)<72)),
+                      key=check_priority)[:prefs.get('verification_budget',40)]
     checks = {}
     with ThreadPoolExecutor(max_workers=3) as pool:
         for checked in pool.map(verify_posting, candidates):
             checks[checked['id']] = checked
     observed = [checks.get(j['id'], j) for j in observed]
     jobs = reconcile(previous, observed, health, timestamp)
-    for j in missing:
-        checked = verify_posting({**j, 'observed_this_run': False})
-        for i, row in enumerate(jobs):
-            if row['id'] == j['id']:
-                jobs[i] = availability(row, {k: checked[k] for k in ['verification_result', 'verification_detail']}, timestamp, False, {})
-                break
     board_by_source={b['slug']:b for b in boards}
     for j in jobs:
         if not j.get('industry_group'):
@@ -500,6 +529,9 @@ def run(root=ROOT):
         j['recency_points']=points
     jobs=finalize_decisions(jobs,timestamp)
     jobs=apply_recency_policy(jobs,prefs,timestamp)
+    for job in jobs:
+        health_tools.annotate(job, timestamp)
+    health_tools.enrich(health, history, jobs, old_by_id)
     jobs.sort(key=lambda j:(not j.get('queue_eligible'),{'Recommended':0,'Stretch':1,'Hold':2}.get(j['category'],3),0 if j.get('posting_age') is not None and j['posting_age']<=5 else 1,j['posting_age'] if j.get('posting_age') is not None and j['posting_age']<=5 else 0,-j['priority'],j['id']))
     counts = {state: sum(j.get('availability_state') == state for j in jobs) for state in ['Verified active', 'Unverified', 'Stale', 'Confirmed closed']}
     counts['suspected_duplicate_records'] = sum(bool(j.get('related_ids')) for j in jobs)
@@ -510,7 +542,7 @@ def run(root=ROOT):
     tmp.write_text(json.dumps(feed, ensure_ascii=False, separators=(",", ":")) + "\n")
     tmp.replace(output)
     with output.with_suffix(".csv").open("w", newline="") as f:
-        fields = ["id", "company", "title", "location", "role_score", "location_fit", "priority", "experience", "salary", "flags", "evidence", "url", "source", "first_seen", "last_seen", "availability", "posted_at", "posting_age", "recency_points", "category", "start_eligibility", "fit_reason", "defense", "availability_state", "last_confirmed_active", "availability_checked_at", "verification_detail", "duplicate_state", "related_ids", "resume_variant", "industry_group", "industry_category", "industry_confidence", "industry_evidence", "similar_role_features", "queue_eligible", "qualification_category", "decision_reason", "application_state", "accepting_applications", "application_url", "application_evidence"]
+        fields = ["id", "availability_label", "alignment", "information_confidence", "company", "title", "location", "role_score", "location_fit", "priority", "experience", "salary", "flags", "evidence", "url", "source", "first_seen", "last_seen", "availability", "posted_at", "posting_age", "recency_points", "category", "start_eligibility", "fit_reason", "defense", "availability_state", "last_confirmed_active", "availability_checked_at", "verification_detail", "duplicate_state", "related_ids", "resume_variant", "industry_group", "industry_category", "industry_confidence", "industry_evidence", "similar_role_features", "queue_eligible", "qualification_category", "decision_reason", "application_state", "accepting_applications", "application_url", "application_evidence"]
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         for j in jobs:
