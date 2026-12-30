@@ -3,7 +3,7 @@
 const HEADERS = ['Status','Applied date','Follow-up','Notes','Company','Job title','Location','Role fit','Location fit','Priority','Experience','Salary','Flags','Why match','Link','Job ID','Availability','First seen','Last seen','Source','Employer posted','Posting age (days)','Recency points','Recommendation','May 2027 eligibility','Fit reason','Availability state','Active confirmed','Verification detail','Related posting IDs','Duplicate review','Resume variant','Verified at','Queue eligible','Deferred until'];
 const STATUSES = ['Not Applied','Applied','Interviewing','Offer','Rejected','Not Interested','Withdrawn'];
 const QUEUE_HEADERS = ['Assignment','Recommendation','Company','Job / employer link','Location','Priority','Employer posted','Experience / May 2027 eligibility','Availability / duplicate check','Resume','Reason / next check','Record'];
-const SCRIPT_VERSION = 'phase1-v9';
+const SCRIPT_VERSION = 'phase1-v9.1';
 const MAX_POSTING_AGE_DAYS = 45;
 const FRESH_PRIORITY_DAYS = 7;
 const DECISIONS = ['Recommended','Stretch','Hold','Closed','Duplicate','Ineligible'];
@@ -103,6 +103,11 @@ function syncJobs() {
     const lastExisting = sh.getLastRow();
     const rows = lastExisting > 1 ? sh.getRange(2, 1, lastExisting - 1, HEADERS.length).getValues() : [];
     const index = indexRows(rows);
+    if(sh.getMaxColumns()>=38){
+      const headers=sh.getRange(1,36,1,3).getValues()[0];
+      if(headers.some((v,i)=>v&&v!==['Qualification alignment','Information confidence','Employer update'][i]))
+        throw Error('Unexpected data in Jobs AJ:AL. Preserve custom columns before sync.');
+    }
     const newJobs = feed.jobs.filter(j => !index.has(j.id));
     const last = Math.max(2, lastExisting + newJobs.length);
     if (last > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), last - sh.getMaxRows());
@@ -454,7 +459,7 @@ function refreshDashboard(ss, rows=[], model={daily:[],reason:''}) {
   sh.getRange(1,1,70,12).clearContent();
   sh.getRange(1,1).setValue('Daily Dashboard');
   sh.getRange(2,1).setValue('=IF(OR(NOW()-Settings!B3>1.5,LEFT(Settings!B5,14)<>"Sync succeeded"),"STALE / CHECK SYNC","Feed "&ROUND((NOW()-Settings!B3)*24,1)&"h old")&" | Collected "&TEXT(Settings!B3,"mmm d hh:mm")&" | Synced "&TEXT(Settings!B4,"mmm d hh:mm")&" | "&Settings!B40');
-  sh.getRange(3,1).setValue('Open posting → check qualifications → choose resume → apply → record in Jobs A:D. Job search menu → Refresh dashboard / refill. Optional defer: Jobs AI.');
+  sh.getRange(3,1).setValue('=HYPERLINK("#gid='+sh.getSheetId()+'&range=A42","Review matches by age and qualification ↓   •   Record in Jobs A:D   •   Defer in AI   •   Job search → Refresh dashboard")');
   sh.getRange(4,1,1,9).setValues([['Today completed',todayFormula(),'Total applications',totalApplicationsFormula(),'Interviewing',statusFormula('Interviewing'),'Offer',statusFormula('Offer'),'Indianapolis time']]);
   sh.getRange(5,1,1,9).setValues([['Rejected',statusFormula('Rejected'),'Applied',statusFormula('Applied'),'Follow-ups due',followupsFormula(),'Not Applied',statusFormula('Not Applied'),'Record in Jobs A:D']]);
   sh.getRange(6,1).setValue('=IFERROR("Source warning: "&TEXTJOIN(", ",TRUE,FILTER(Sources!A2:A1000,Sources!A2:A1000<>"",((Sources!B2:B1000<>"ok")+IFERROR(NOW()-Sources!E2:E1000>1.5,TRUE))>0)),"See Source Health for latest results")');
@@ -624,7 +629,7 @@ function evidenceLabel(r,now=new Date()){
   const open=r[26]==='Verified active'&&ageHours(r[27],now)<=72;
   const state=r[26]==='Confirmed closed'?'Confirmed closed':open?'Confirmed open':r[16]==='Seen in latest search'?'Listed by employer':'Unconfirmed';
   const align=r[23]==='Recommended'?'Likely':r[23]==='Stretch'?'Stretch':'Needs review';
-  const issue=[!open?(String(r[28]).match(/HTTP \d+/)?.[0]||'Check form'):'',/unresolved|not parsed/i.test(r[10])?'Check experience minimum':'',r[23]==='Hold'&&open?'Check requirements or related IDs':''].filter(Boolean);
+  const issue=[/electrical.specialist/i.test(r[12])?'Check ME degree fit':'',!open?(String(r[28]).match(/HTTP \d+/)?.[0]||'Check form'):'',/unresolved|not parsed/i.test(r[10])?'Check experience minimum':'',r[23]==='Hold'&&open?'Check requirements or related IDs':''].filter(Boolean);
   return [state,r[35]||align,(r[36]||'Low')+' confidence',...issue].join(' • ');
 }
 
@@ -633,12 +638,16 @@ function reviewGroups(rows,model,now=new Date()){
   const keys=Object.keys(groups), blocked=blockedOpportunityIds(rows,now);
   const cap=companyQuota(rows,'SpaceX',now);
   const used=new Set();
-  for(const r of [...(model.queue||[]),...rows.slice().sort((a,b)=>b[9]-a[9])]){
+  const candidates=rows.filter(r=>r[0]==='Not Applied'&&r[16]==='Seen in latest search');
+  // Surface high-fit blocked forms even when their priority is below the queue cutoff.
+  const blockedForms=candidates.filter(r=>/HTTP (403|429)/.test(r[28])&&Number(r[7])>=70)
+    .sort((a,b)=>b[7]-a[7]||b[9]-a[9]);
+  for(const r of [...blockedForms,...(model.queue||[]),...candidates.sort((a,b)=>b[9]-a[9])]){
     const id=String(r[15]),w=postingWindow(r,now);
     if(!id||used.has(id)||blocked.has(id)||r[0]!=='Not Applied'||!/^https:\/\//.test(r[14])||
        /^RTX$/i.test(r[4])||(/^SpaceX$/i.test(r[4])&&cap.blocked)||relatedIds(r).some(k=>blocked.has(k)||used.has(k))||
        /Exact requisition alias/.test(r[30])||!['Recommended','Stretch','Hold'].includes(r[23])||
-       r[26]==='Confirmed closed'||r[16]!=='Seen in latest search'||Number(r[7])<65||
+       r[26]==='Confirmed closed'||r[16]!=='Seen in latest search'||(Number(r[7])<65&&!ready(r,now,blocked))||
        /manufacturing|technician|internship|\bintern\b|process engineer|production engineer|co-op/i.test(r[5])||
        /Deprioritized|Location review/.test(r[8])||w.age!==null&&(!w.eligible||!r[33]))continue;
     const i=w.age===null?5:!model.feedFresh||r[23]==='Hold'||r[26]!=='Verified active'||ageHours(r[27],now)>72?3:

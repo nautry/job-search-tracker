@@ -263,3 +263,5 @@ const groups=ctx.reviewGroups([...reviewRows,unknown,blockedForm,Object.assign([
 assert.deepStrictEqual(Object.values(groups).map(a=>a.length),[2,2,0,1,2,1]);
 assert.match(ctx.evidenceLabel(blockedForm,freshNow),/Listed by employer.*403/);
 console.log('Phase 1 review windows, unknown dates, blocked forms and employer exclusion passed.');
+const strongFresh=Object.assign([...reviewRows[0]],{7:50,9:99,23:'Recommended',26:'Verified active'});
+assert.equal(Object.values(ctx.reviewGroups([strongFresh],{feedFresh:true},freshNow))[0].length,1);
